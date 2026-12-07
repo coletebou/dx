@@ -17,9 +17,10 @@ root="$(cd "$(dirname "$0")/../.." && pwd -P)"
 cd "$root" || exit 1
 
 if [[ "${1:-}" == --job ]]; then
-  dir="$2" idx="$3" name="$4"
+  dir="$2" name="$3"
+  slug="$(printf '%s' "$name" | tr '/ ' '__')"
   start=$SECONDS
-  out="$dir/$idx.out"
+  out="$dir/$slug.out"
   case "$name" in
     plugins/review/skills/mcp-agent-safety)
       major="$(node -p 'process.versions.node.split(".")[0]' 2>/dev/null || echo 0)"
@@ -29,20 +30,20 @@ if [[ "${1:-}" == --job ]]; then
         rc=$?
       else
         printf '%-48s skip  (needs Node 21+, found %s)\n' "$name" "$(node --version 2>/dev/null || echo none)"
-        printf 'skip\n' > "$dir/$idx.rc"
+        printf 'skip\n' > "$dir/$slug.rc"
         exit 0
       fi ;;
     *.py) python3 "$name" >"$out" 2>&1 </dev/null; rc=$? ;;
     *)    bash "$name" >"$out" 2>&1 </dev/null; rc=$? ;;
   esac
   secs=$((SECONDS - start))
-  printf '%s\n' "$rc" > "$dir/$idx.rc"
+  printf '%s\n' "$rc" > "$dir/$slug.rc"
   if [[ "$rc" -eq 0 ]]; then
     printf '%-48s ok    %3ss\n' "$name" "$secs"
   else
     printf '%-48s FAIL  %3ss\n' "$name" "$secs"
     if [[ -n "${RUN_ALL_LOG_DIR:-}" ]] && mkdir -p "$RUN_ALL_LOG_DIR"; then
-      cp "$out" "$RUN_ALL_LOG_DIR/$(printf '%s' "$name" | tr '/ ' '__').log"
+      cp "$out" "$RUN_ALL_LOG_DIR/$slug.log"
     fi
   fi
   exit 0
@@ -113,23 +114,15 @@ trap 'rm -rf "$dir"' EXIT
 started=$SECONDS
 printf 'run-all: %d suites, %d at a time\n' "${#suites[@]}" "$jobs"
 
-# xargs -P is the job pool: bash 3.2 has no `wait -n`.
-{
-  i=0
-  for s in "${suites[@]}"; do
-    printf '%d\t%s\n' "$i" "$s"
-    i=$((i + 1))
-  done
-} | xargs -P "$jobs" -I{} bash -c '
-  IFS="$(printf "\t")" read -r idx name <<<"$2"
-  exec bash "$1" --job "$3" "$idx" "$name"
-' _ "$root/scripts/tests/run-all.sh" {} "$dir"
+# xargs -P is the job pool: bash 3.2 has no `wait -n`. Pass the suite name directly
+# without `bash -c` so macOS BSD xargs stays well under its 255-byte -I replacement limit.
+printf '%s\n' "${suites[@]}" | xargs -P "$jobs" -I{} bash "$root/scripts/tests/run-all.sh" --job "$dir" {}
 
 passed=0 failed=0 failures=""
-i=0
 for name in "${suites[@]}"; do
-  rc="$(cat "$dir/$i.rc" 2>/dev/null || echo missing)"
-  out="$dir/$i.out"
+  slug="$(printf '%s' "$name" | tr '/ ' '__')"
+  rc="$(cat "$dir/$slug.rc" 2>/dev/null || echo missing)"
+  out="$dir/$slug.out"
   if [[ "$rc" == skip ]]; then
     :
   elif [[ "$rc" == 0 ]]; then
@@ -147,7 +140,6 @@ for name in "${suites[@]}"; do
       tail -n 25 "$out" | sed 's/^/    /'
     fi
   fi
-  i=$((i + 1))
 done
 
 printf '\n%d passed, %d failed in %ds%s\n' "$passed" "$failed" "$((SECONDS - started))" "${failures:+:$failures}"
