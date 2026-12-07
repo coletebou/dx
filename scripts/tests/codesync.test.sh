@@ -16,6 +16,9 @@
 #
 #   bash scripts/tests/codesync.test.sh
 set -uo pipefail
+# codesync_private_file rejects group-writable config/peers files; Ubuntu's
+# user-private-group umask (0002) makes test fixtures group-writable otherwise.
+umask 022
 
 root="$(cd "$(dirname "$0")/../.." && pwd -P)"
 if ! command -v gitleaks >/dev/null 2>&1; then
